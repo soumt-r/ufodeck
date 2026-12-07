@@ -61,11 +61,16 @@ fn main() {
     // One deck per copy of the exe (UFOverlay may start it while one is already open).
     let name = HSTRING::from(format!("Local\\UfoDeck.Deck.{}", instance_id()));
     let _guard = unsafe { CreateMutexW(None, false, &name) };
+    let test_mode = has("--onscreen") || has("--mouse-only");
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+        // Double-clicked while the deck already runs: that's most likely a wish to
+        // change it, so open the settings window (or bring it forward).
+        if !test_mode && !started_by_ufoverlay() {
+            settings::run();
+        }
         return;
     }
     // Started by hand (double-click)? It's an add-on: ask first, in the system language.
-    let test_mode = has("--onscreen") || has("--mouse-only");
     if !test_mode && !started_by_ufoverlay() && !confirm_manual_start() {
         return;
     }

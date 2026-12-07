@@ -62,7 +62,8 @@ Requirements: Windows 10 or 11, SteamVR, [UFOverlay](https://github.com/soumt-r/
    **Toggle Mute** → `Ctrl+Shift+F9`, **Toggle Deafen** → `Ctrl+Shift+F10`.
 
 If you start `UfoDeck.exe` yourself instead (say, by double-clicking it), it asks first whether to run it,
-since it's meant to be started by UFOverlay.
+since it's meant to be started by UFOverlay. Double-clicking it while the deck is already running opens the
+settings window instead.
 
 Windows Firewall may ask once when the deck first starts. Everything stays on your PC, so **Cancel** is fine.
 
