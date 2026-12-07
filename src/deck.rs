@@ -111,7 +111,7 @@ impl Deck {
 
     fn hit(&self, x: i32, y: i32) -> Option<Hit> {
         let (x, y) = self.to_base(x, y);
-        gfx::hit_test(self.cfg(), !self.history.is_empty(), x, y)
+        gfx::hit_test(self.cfg(), &self.cfg().pages[self.page], !self.history.is_empty(), x, y)
     }
 
     fn is_on(&self, b: &Button) -> bool {
@@ -308,6 +308,8 @@ unsafe fn bind_target(ctx: &ID2D1DeviceContext, swap: &IDXGISwapChain1) -> Optio
     }
 }
 
+const CLOCK_TIMER: usize = 2;
+
 fn draw_now() {
     ST.with_borrow_mut(|st| {
         st.dirty = false;
@@ -332,6 +334,10 @@ fn draw_now() {
         }
         let Some(mut g) = st.gfx.take() else { return };
         let ok = unsafe { render(st, &mut g) };
+        // A clock on screen: draw again when the minute changes.
+        if st.page_buttons().iter().any(|b| b.kind == Kind::Clock) {
+            unsafe { SetTimer(Some(st.hwnd), CLOCK_TIMER, gfx::ms_to_next_minute(), None) };
+        }
         if ok {
             st.gfx = Some(g);
         } else {
@@ -396,6 +402,7 @@ fn press(st: &mut Deck, slot: usize) {
             actions::submit(Job::Run(b.actions.clone(), None));
         }
         Kind::Knob => {} // knobs act on release (a press may start a drag)
+        Kind::Clock => {}
     }
 }
 

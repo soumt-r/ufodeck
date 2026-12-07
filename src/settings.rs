@@ -98,6 +98,7 @@ enum Id {
     Slot(usize),
     DeckHead(Hit),
     SetKind(Kind),
+    SetSize(usize, usize),
     SetStyle(Style),
     SetTarget(Target),
     New(Kind),
@@ -349,6 +350,34 @@ impl Ctx<'_> {
                 self.p.text(label, &self.p.f.callout, s, rgb(gfx::TEXT_2), Align::Center);
             }
             self.hit(*id, s);
+        }
+    }
+    /// Tile sizes as little shapes; `ok[i]` false = no room (not clickable).
+    fn size_picker(&mut self, r: Rect, sizes: &[(usize, usize)], ok: &[bool], sel: Option<usize>) {
+        self.p.fill(r, R, rgb(gfx::SURFACE_2));
+        self.p.hairline(r, R);
+        let w = (r.right - r.left - 4.0) / sizes.len() as f32;
+        for (i, &(sw, sh)) in sizes.iter().enumerate() {
+            let s = rect(r.left + 2.0 + i as f32 * w, r.top + 2.0, w, r.bottom - r.top - 4.0);
+            let on = sel == Some(i);
+            if on {
+                self.p.fill(s, R - 2.0, rgb(gfx::ACCENT));
+            } else if ok[i] && self.hot(&s) {
+                self.p.fill(s, R - 2.0, rgb(gfx::SURFACE_3));
+            }
+            // The shape: cells of 7 x 5 with 2 px gaps, centred.
+            let (cw, ch, g) = (7.0, 5.0, 2.0);
+            let (bw, bh) = (sw as f32 * cw + (sw as f32 - 1.0) * g, sh as f32 * ch + (sh as f32 - 1.0) * g);
+            let cx0 = (s.left + s.right) / 2.0;
+            let shape = rect(cx0 - bw / 2.0, (s.top + s.bottom) / 2.0 - bh / 2.0 - 5.0, bw, bh);
+            let col = if on { gfx::ON_ACCENT } else if ok[i] { gfx::TEXT_2 } else { gfx::TEXT_3 };
+            self.p.fill(shape, 2.0, rgba(col, if ok[i] || on { 0.9 } else { 0.5 }));
+            let label = format!("{sw}\u{00d7}{sh}");
+            let lr = rect(s.left, shape.bottom + 1.0, s.right - s.left, 14.0);
+            self.p.text(&label, &self.p.f.callout, lr, rgb(col), Align::Center);
+            if ok[i] {
+                self.hit(Id::SetSize(sw, sh), s);
+            }
         }
     }
     fn stepper(&mut self, r: Rect, label: &str, value: &str, minus: Id, plus: Id) {
@@ -866,7 +895,7 @@ fn preview(app: &mut App, p: &mut Painter, fr: &mut Frame, area: Rect) {
 
     let mx = (app.mouse.0 - ox) / s;
     let my = (app.mouse.1 - oy) / s;
-    let over = if app.picker.is_none() && inside(&deck, app.mouse.0, app.mouse.1) { gfx::hit_test(c, false, mx, my) } else { None };
+    let over = if app.picker.is_none() && inside(&deck, app.mouse.0, app.mouse.1) { gfx::hit_test(c, &c.pages[app.page.min(c.pages.len() - 1)], false, mx, my) } else { None };
     let hover = [over];
     let pressed_hit = match (app.pressed, app.drag) {
         (Some(Id::Slot(sl)), _) => Some(Hit::Tile(sl)),
@@ -875,7 +904,7 @@ fn preview(app: &mut App, p: &mut Painter, fr: &mut Frame, area: Rect) {
     let pressed = [pressed_hit];
     let sel = app.sel;
     let preview_on = app.preview_on;
-    let lit = |b: &Button| preview_on && Some(b.slot) == sel && b.kind != Kind::Knob;
+    let lit = |b: &Button| preview_on && Some(b.slot) == sel && matches!(b.kind, Kind::Button | Kind::Toggle);
     let obs_state = &app.obs;
     let knob = |b: &Button| -> Option<(f32, String, bool)> {
         match b.target {
@@ -906,8 +935,7 @@ fn preview(app: &mut App, p: &mut Painter, fr: &mut Frame, area: Rect) {
         p.rt.PopAxisAlignedClip();
     }
     // Clickable: every slot, and the page arrows in the header.
-    for slot in 0..c.slots() {
-        let r = gfx::tile_rect(c, slot);
+    for (slot, r, _) in gfx::tiles(c, &c.pages[app.page.min(c.pages.len() - 1)]) {
         fr.hits.push((Id::Slot(slot), rect(ox + r.left * s, oy + r.top * s, (r.right - r.left) * s, (r.bottom - r.top) * s)));
     }
     for (hh, r) in gfx::header_hits(c, false) {
@@ -1078,10 +1106,11 @@ fn inspector(app: &mut App, cx: &mut Ctx, w: f32, h: f32) {
             y += 32.0;
             cx.label(tr("settings.what_should_go_here"), rect(x, y, iw, 20.0));
             y += 32.0;
-            let items: [(Id, char, &str, &str); 4] = [
+            let items: [(Id, char, &str, &str); 5] = [
                 (Id::New(Kind::Button), '\u{E8B0}', tr("settings.button"), tr("settings.runs_actions_when_pressed")),
                 (Id::New(Kind::Toggle), '\u{E8EB}', tr("settings.toggle"), tr("settings.on_off_lit_while_on")),
                 (Id::New(Kind::Knob), '\u{E9E9}', tr("settings.knob"), tr("settings.wheel_or_drag_volume_or_keys")),
+                (Id::New(Kind::Clock), '\u{E917}', tr("settings.clock"), tr("settings.clock_desc")),
                 (Id::NewFolder, '\u{E8B7}', tr("settings.folder"), tr("settings.a_new_page_and_a_button_to")),
             ];
             for (id, g, name, desc) in items {
@@ -1118,21 +1147,38 @@ fn inspector(app: &mut App, cx: &mut Ctx, w: f32, h: f32) {
             cx.heading(&title, x, y, iw - 40.0);
             cx.icon_button(Id::DeleteButton, rect(x + iw - 32.0, y - 4.0, 32.0, 32.0), '\u{E74D}');
             y += 34.0;
-            let kinds = [(Id::SetKind(Kind::Button), tr("settings.button")), (Id::SetKind(Kind::Toggle), tr("settings.toggle")), (Id::SetKind(Kind::Knob), tr("settings.knob"))];
+            let kinds = [
+                (Id::SetKind(Kind::Button), tr("settings.button")),
+                (Id::SetKind(Kind::Toggle), tr("settings.toggle")),
+                (Id::SetKind(Kind::Knob), tr("settings.knob")),
+                (Id::SetKind(Kind::Clock), tr("settings.clock")),
+            ];
             let ks = match b.kind {
                 Kind::Button => 0,
                 Kind::Toggle => 1,
                 Kind::Knob => 2,
+                Kind::Clock => 3,
             };
             cx.segmented(rect(x, y, iw, ROW), &kinds, ks);
             y += ROW + 16.0;
 
-            cx.label(tr("settings.label"), rect(x, y, iw, 20.0));
+            cx.label(tr("settings.size"), rect(x, y, iw, 20.0));
+            y += 22.0;
+            let ok: Vec<bool> = config::SIZES.iter().map(|&(w, h)| size_fits(app, slot, w, h).is_some()).collect();
+            let cur = app.page().span(app.cfg.cols, app.cfg.rows, slot).unwrap_or((1, 1));
+            let sel = config::SIZES.iter().position(|&z| z == cur);
+            cx.size_picker(rect(x, y, iw, 52.0), &config::SIZES, &ok, sel);
+            y += 52.0 + 16.0;
+
+            let clock = b.kind == Kind::Clock;
+            cx.label(if clock { tr("settings.clock_caption") } else { tr("settings.label") }, rect(x, y, iw, 20.0));
             y += 22.0;
             let text = app.field_text(FKey::Label);
             cx.field(FKey::Label, rect(x, y, iw, ROW), text, false);
             y += ROW + 10.0;
-            if b.kind == Kind::Toggle {
+            if clock {
+                y += 4.0;
+            } else if b.kind == Kind::Toggle {
                 let hw = (iw - 8.0) / 2.0;
                 cx.label(tr("settings.note_when_off"), rect(x, y, hw, 20.0));
                 cx.label(tr("settings.note_when_on"), rect(x + hw + 8.0, y, hw, 20.0));
@@ -1147,13 +1193,14 @@ fn inspector(app: &mut App, cx: &mut Ctx, w: f32, h: f32) {
                 let n1 = app.field_text(FKey::Note);
                 cx.field(FKey::Note, rect(x, y, iw, ROW), n1, false);
             }
-            y += ROW + 14.0;
-
-            cx.label(tr("settings.icon"), rect(x, y, iw, 20.0));
-            y += 24.0;
-            icon_row(app, cx, false, x, y, iw);
-            y += ROW + 16.0;
-            if !b.image.is_empty() {
+            if !clock {
+                y += ROW + 14.0;
+                cx.label(tr("settings.icon"), rect(x, y, iw, 20.0));
+                y += 24.0;
+                icon_row(app, cx, false, x, y, iw);
+                y += ROW + 16.0;
+            }
+            if !clock && !b.image.is_empty() {
                 let text = app.field_text(FKey::Image);
                 cx.field(FKey::Image, rect(x, y, iw - ROW - 8.0, ROW), text, false);
                 cx.icon_button(Id::ImageClear, rect(x + iw - ROW, y, ROW, ROW), '\u{E711}');
@@ -1177,7 +1224,7 @@ fn inspector(app: &mut App, cx: &mut Ctx, w: f32, h: f32) {
             };
             cx.segmented(rect(x, y, iw, ROW), &styles, ss);
             y += ROW + 10.0;
-            if b.kind != Kind::Knob {
+            if matches!(b.kind, Kind::Button | Kind::Toggle) {
                 cx.switch(Id::PreviewOn, rect(x, y, iw, ROW), tr("settings.show_lit_in_the_preview"), app.preview_on);
                 y += ROW + 10.0;
             }
@@ -1262,7 +1309,7 @@ fn inspector(app: &mut App, cx: &mut Ctx, w: f32, h: f32) {
                     cx.label(tr("settings.follows_the_obs_state"), rect(x, y - 8.0, iw, 20.0));
                     y += 20.0;
                 }
-            } else {
+            } else if b.kind == Kind::Button {
                 y = action_list(app, cx, List::On, tr("settings.when_pressed"), tr("settings.run_top_to_bottom"), x, y, iw);
             }
         }
@@ -1519,8 +1566,7 @@ fn click(app: &mut App, id: Id) -> Option<Modal> {
             app.structural();
             let mut b = config::templates().swap_remove(i).2;
             b.slot = s;
-            app.cfg.pages[app.page].buttons.retain(|x| x.slot != s);
-            app.cfg.pages[app.page].buttons.push(b);
+            put(app, b, (1, 1));
             app.changed(true);
         }
         Id::ObsEnable => {
@@ -1552,15 +1598,19 @@ fn click(app: &mut App, id: Id) -> Option<Modal> {
                 Kind::Button => tr("settings.new_button"),
                 Kind::Toggle => tr("settings.new_toggle"),
                 Kind::Knob => tr("settings.volume"),
+                Kind::Clock => "",
             }
             .into();
             b.icon = match kind {
                 Kind::Button => "E8B0",
                 Kind::Toggle => "E8EB",
                 Kind::Knob => "E767",
+                Kind::Clock => "",
             }
             .into();
-            app.cfg.pages[app.page].buttons.push(b);
+            // A clock starts wide when there is room.
+            let want = if kind == Kind::Clock { (2, 1) } else { (1, 1) };
+            put(app, b, want);
             app.changed(true);
         }
         Id::NewFolder => {
@@ -1585,6 +1635,17 @@ fn click(app: &mut App, id: Id) -> Option<Modal> {
                 b.kind = k;
             }
             app.changed(true);
+        }
+        Id::SetSize(w, h) => {
+            let Some(s) = app.sel else { return None };
+            if let Some(to) = size_fits(app, s, w, h) {
+                app.structural();
+                let (cols, rows) = (app.cfg.cols, app.cfg.rows);
+                app.cfg.pages[app.page].place(cols, rows, s, to, w, h);
+                app.sel = None;
+                app.select(Some(to));
+                app.changed(true);
+            }
         }
         Id::SetStyle(st) => {
             app.structural();
@@ -1887,8 +1948,8 @@ fn key_down(app: &mut App, vk: u16) {
             if let (Some(s), Some(mut b)) = (app.sel, app.clip.clone()) {
                 app.structural();
                 b.slot = s;
-                app.cfg.pages[app.page].buttons.retain(|x| x.slot != s);
-                app.cfg.pages[app.page].buttons.push(b);
+                let want = (b.w, b.h);
+                put(app, b, want);
                 app.changed(true);
             }
         }
@@ -1897,13 +1958,25 @@ fn key_down(app: &mut App, vk: u16) {
             let n = app.cfg.slots();
             let cols = app.cfg.cols;
             let s = app.sel.unwrap_or(0);
-            let to = match vk {
-                0x25 => s.checked_sub(1),
-                0x27 => Some(s + 1),
-                0x26 => s.checked_sub(cols),
-                _ => Some(s + cols),
+            let m = app.page().cover(cols, app.cfg.rows);
+            let own = |c: usize| m.get(c).copied().flatten().unwrap_or(c);
+            let me = own(s);
+            let mut t = s;
+            let to = loop {
+                let next = match vk {
+                    0x25 if t % cols > 0 => t.checked_sub(1),
+                    0x27 if t % cols + 1 < cols => Some(t + 1),
+                    0x26 => t.checked_sub(cols),
+                    0x28 => Some(t + cols),
+                    _ => None,
+                };
+                match next.filter(|&c| c < n) {
+                    Some(c) if own(c) == me => t = c,
+                    Some(c) => break Some(own(c)),
+                    None => break None,
+                }
             };
-            if let Some(t) = to.filter(|&t| t < n) {
+            if let Some(t) = to {
                 app.select(Some(t));
             }
         }
@@ -1919,18 +1992,54 @@ fn drop_tile(app: &mut App, from: usize, to: usize) {
     if from == to || app.page().at(from).is_none() {
         return;
     }
+    let (cols, rows) = (app.cfg.cols, app.cfg.rows);
+    let (w, h) = app.page().span(cols, rows, from).unwrap_or((1, 1));
+    // Keep the tile on the grid: a wide tile dropped near the edge slides in.
+    let (c0, r0) = ((to % cols).min(cols - w), (to / cols).min(rows - h));
+    let at = r0 * cols + c0;
+    let mut page = app.cfg.pages[app.page].clone();
+    if !page.place(cols, rows, from, at, w, h) {
+        return;
+    }
     app.structural();
+    app.cfg.pages[app.page] = page;
+    app.sel = None;
+    app.select(Some(at));
+    app.changed(true);
+}
+
+/// Where the button at `slot` goes when resized to `w` x `h` (pulled left /
+/// up to stay on the grid), or None when there is no room for it.
+fn size_fits(app: &App, slot: usize, w: usize, h: usize) -> Option<usize> {
+    let (cols, rows) = (app.cfg.cols, app.cfg.rows);
+    if w > cols || h > rows || slot >= cols * rows {
+        return None;
+    }
+    let to = (slot / cols).min(rows - h) * cols + (slot % cols).min(cols - w);
+    let mut page = app.page().clone();
+    page.place(cols, rows, slot, to, w, h).then_some(to)
+}
+
+/// Put a new button in the selected empty slot, at `want` size if it fits.
+fn put(app: &mut App, mut b: Button, want: (usize, usize)) {
+    let s = b.slot;
+    (b.w, b.h) = (1, 1);
     let page = &mut app.cfg.pages[app.page];
-    for b in &mut page.buttons {
-        if b.slot == from {
-            b.slot = to;
-        } else if b.slot == to {
-            b.slot = from;
+    page.buttons.retain(|x| x.slot != s);
+    page.buttons.push(b);
+    if want != (1, 1) {
+        // Only into empty cells: adding a tile never shoves the others.
+        let (cols, rows) = (app.cfg.cols, app.cfg.rows);
+        let m = app.page().cover(cols, rows);
+        let to = (s / cols).min(rows.saturating_sub(want.1)) * cols + (s % cols).min(cols.saturating_sub(want.0));
+        let empty = (0..want.1).all(|y| (0..want.0).all(|x| m.get(to + y * cols + x).is_some_and(|c| c.is_none() || *c == Some(s))));
+        if let Some(to) = size_fits(app, s, want.0, want.1).filter(|&t| t == to && empty) {
+            let (cols, rows) = (app.cfg.cols, app.cfg.rows);
+            app.cfg.pages[app.page].place(cols, rows, s, to, want.0, want.1);
+            app.sel = None;
+            app.select(Some(to));
         }
     }
-    app.sel = None;
-    app.select(Some(to));
-    app.changed(true);
 }
 
 // ---------------------------------------------------------------- window

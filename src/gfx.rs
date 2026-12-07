@@ -11,7 +11,7 @@ use windows::Win32::Graphics::Imaging::*;
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
 use windows_numerics::Matrix3x2;
 
-use crate::config::{Button, Config, Kind, Style};
+use crate::config::{Button, Config, Kind, Page, Style};
 
 // ---- ReUI tokens (dark)
 pub const BG: u32 = 0x0b0b0c;
@@ -86,6 +86,11 @@ pub struct Fonts {
     pub title: IDWriteTextFormat,
     pub icon: IDWriteTextFormat,
     pub icon_sm: IDWriteTextFormat,
+    /// Big tiles: a larger icon and label, and knob values / the clock.
+    pub icon_lg: IDWriteTextFormat,
+    pub big: IDWriteTextFormat,
+    pub display: IDWriteTextFormat,
+    pub hero: IDWriteTextFormat,
 }
 
 pub fn format(dw: &IDWriteFactory, family: PCWSTR, weight: i32, size: f32) -> IDWriteTextFormat {
@@ -118,6 +123,10 @@ impl Fonts {
                 title: format(&dw, sans, 600, 17.0),
                 icon: format(&dw, icons, 400, 24.0),
                 icon_sm: format(&dw, icons, 400, 16.0),
+                icon_lg: format(&dw, icons, 400, 40.0),
+                big: format(&dw, sans, 600, 21.0),
+                display: format(&dw, sans, 600, 34.0),
+                hero: format(&dw, sans, 600, 56.0),
                 icons,
                 dw,
             }
@@ -315,8 +324,40 @@ fn grid_top(c: &Config) -> f32 {
 }
 
 pub fn tile_rect(c: &Config, slot: usize) -> D2D_RECT_F {
+    span_rect(c, slot, 1, 1)
+}
+
+/// A tile `w` x `h` cells big whose top-left cell is `slot`.
+pub fn span_rect(c: &Config, slot: usize, w: usize, h: usize) -> D2D_RECT_F {
     let (col, row) = ((slot % c.cols) as f32, (slot / c.cols) as f32);
-    rect(SPACE_4 + col * (TILE_W + GAP), grid_top(c) + row * (TILE_H + GAP), TILE_W, TILE_H)
+    let (w, h) = (w as f32, h as f32);
+    rect(
+        SPACE_4 + col * (TILE_W + GAP),
+        grid_top(c) + row * (TILE_H + GAP),
+        w * TILE_W + (w - 1.0) * GAP,
+        h * TILE_H + (h - 1.0) * GAP,
+    )
+}
+
+/// Every tile on a page: buttons at their (bento) size, and the empty cells
+/// left over, as (slot, rect, has a button).
+pub fn tiles(c: &Config, page: &Page) -> Vec<(usize, D2D_RECT_F, bool)> {
+    let (cols, rows) = (c.cols, c.rows);
+    let m = page.cover(cols, rows);
+    let mut v = Vec::new();
+    for s in 0..cols * rows {
+        match m[s] {
+            None => v.push((s, tile_rect(c, s), false)),
+            Some(o) if o == s => {
+                let (c0, r0) = (s % cols, s / cols);
+                let w = (c0..cols).take_while(|&x| m[r0 * cols + x] == Some(s)).count();
+                let h = (r0..rows).take_while(|&y| m[y * cols + c0] == Some(s)).count();
+                v.push((s, span_rect(c, s, w, h), true));
+            }
+            _ => {}
+        }
+    }
+    v
 }
 
 /// Header buttons (44 x 44, VR-sized) and where they are.
@@ -340,13 +381,13 @@ pub fn header_hits(c: &Config, can_back: bool) -> Vec<(Hit, D2D_RECT_F)> {
     v
 }
 
-pub fn hit_test(c: &Config, can_back: bool, x: f32, y: f32) -> Option<Hit> {
+pub fn hit_test(c: &Config, page: &Page, can_back: bool, x: f32, y: f32) -> Option<Hit> {
     for (h, r) in header_hits(c, can_back) {
         if inside(&r, x, y) {
             return Some(h);
         }
     }
-    (0..c.slots()).find(|&s| inside(&tile_rect(c, s), x, y)).map(Hit::Tile)
+    tiles(c, page).into_iter().find(|t| inside(&t.1, x, y)).map(|t| Hit::Tile(t.0))
 }
 
 /// What the deck needs to know to draw a page.
@@ -406,8 +447,7 @@ pub fn draw_deck(p: &mut Painter, v: &View) {
         }
     }
 
-    for slot in 0..c.slots() {
-        let r = tile_rect(c, slot);
+    for (slot, r, _) in tiles(c, page) {
         let hover = v.hover.contains(&Some(Hit::Tile(slot)));
         let Some(b) = page.at(slot) else {
             if v.edit {
@@ -460,41 +500,87 @@ fn draw_tile(p: &mut Painter, v: &View, b: &Button, r: D2D_RECT_F, hover: bool) 
     } else {
         (rgb(TEXT), rgb(TEXT_2), rgb(if hover { TEXT } else { TEXT_2 }))
     };
+    // Bento: taller tiles get a bigger icon and label, wider ones more room.
+    let big = r.bottom - r.top > TILE_H + 1.0;
+    let wide = r.right - r.left > TILE_W + 1.0;
     let (l, rr) = (r.left + SPACE_4, r.right - SPACE_4);
-    let icon_r = D2D_RECT_F { left: l, top: r.top + SPACE_4, right: rr, bottom: r.top + SPACE_4 + 28.0 };
+    let meta_r = D2D_RECT_F { left: l, top: r.bottom - SPACE_4 - 18.0, right: rr, bottom: r.bottom - SPACE_4 };
+    let note = if on && !b.note_on.is_empty() { &b.note_on } else { &b.note };
+    if b.kind == Kind::Clock {
+        draw_clock(p, b, r, big, c_main, c_meta);
+        return;
+    }
+    let ih = if big { 44.0 } else { 28.0 };
+    let pad = if big { 20.0 } else { SPACE_4 };
+    let icon_r = D2D_RECT_F { left: l, top: r.top + pad, right: rr, bottom: r.top + pad + ih };
     let mut drew = false;
     if !b.image.is_empty() {
         if let Some(bm) = p.image(&b.image) {
-            p.bitmap(&bm, D2D_RECT_F { right: l + 28.0, ..icon_r }, 1.0);
+            p.bitmap(&bm, D2D_RECT_F { right: l + ih, ..icon_r }, 1.0);
             drew = true;
         }
     }
     if !drew {
         if let Some(g) = b.glyph(on) {
-            p.glyph(g, &p.f.icon, icon_r, c_icon, Align::Left);
+            p.glyph(g, if big { &p.f.icon_lg } else { &p.f.icon }, icon_r, c_icon, Align::Left);
         }
     }
     if b.is_folder() {
         p.glyph('\u{E76C}', &p.f.icon_sm, icon_r, c_meta, Align::Right);
     }
-    let meta_r = D2D_RECT_F { left: l, top: r.bottom - SPACE_4 - 18.0, right: rr, bottom: r.bottom - SPACE_4 };
-    let title_r = D2D_RECT_F { left: l, top: meta_r.top - 22.0, right: rr, bottom: meta_r.top - 2.0 };
-    p.text(&b.label, &p.f.headline, title_r, c_main, Align::Left);
-    let note = if on && !b.note_on.is_empty() { &b.note_on } else { &b.note };
+    let th = if big { 28.0 } else { 22.0 };
+    let title_r = D2D_RECT_F { left: l, top: meta_r.top - th, right: rr, bottom: meta_r.top - 2.0 };
+    p.text(&b.label, if big { &p.f.big } else { &p.f.headline }, title_r, c_main, Align::Left);
+    p.text(note, &p.f.callout, meta_r, c_meta, Align::Left);
 
     if b.kind == Kind::Knob {
-        p.text(note, &p.f.callout, meta_r, c_meta, Align::Left);
         let Some((level, val, muted)) = (v.knob)(b) else { return };
-        p.text(&val, &p.f.headline, icon_r, c_main, Align::Right);
-        // A thin level bar along the bottom edge.
-        let track = D2D_RECT_F { left: l, top: r.bottom - 9.0, right: rr, bottom: r.bottom - 6.0 };
-        p.fill(track, 1.5, rgb(if lit { 0xc8c8cc } else { SURFACE_3 }));
+        if big {
+            let vr = D2D_RECT_F { top: r.top + pad - 4.0, bottom: r.top + pad + 44.0, ..icon_r };
+            p.text(&val, &p.f.display, vr, c_main, Align::Right);
+        } else {
+            p.text(&val, if wide { &p.f.title } else { &p.f.headline }, icon_r, c_main, Align::Right);
+        }
+        // A level bar along the bottom edge; thicker on bigger tiles.
+        let t = if big { 6.0 } else if wide { 4.0 } else { 3.0 };
+        let track = D2D_RECT_F { left: l, top: r.bottom - 6.0 - t, right: rr, bottom: r.bottom - 6.0 };
+        p.fill(track, t / 2.0, rgb(if lit { 0xc8c8cc } else { SURFACE_3 }));
         let fillw = (track.right - track.left) * level.clamp(0.0, 1.0);
         if fillw > 0.5 {
             let c = if muted { c_meta } else { c_main };
-            p.fill(D2D_RECT_F { right: track.left + fillw, ..track }, 1.5, c);
+            p.fill(D2D_RECT_F { right: track.left + fillw, ..track }, t / 2.0, c);
         }
-    } else {
-        p.text(note, &p.f.callout, meta_r, c_meta, Align::Left);
     }
+}
+
+/// The clock widget: the time big, the date (or the label, if set) under it.
+fn draw_clock(p: &Painter, b: &Button, r: D2D_RECT_F, big: bool, c_main: D2D1_COLOR_F, c_meta: D2D1_COLOR_F) {
+    let (time, date) = clock_text();
+    let (l, rr) = (r.left + SPACE_4 + 2.0, r.right - SPACE_4);
+    let meta_r = D2D_RECT_F { left: l, top: r.bottom - SPACE_4 - 20.0, right: rr, bottom: r.bottom - SPACE_4 };
+    let (font, h) = if big { (&p.f.hero, 72.0) } else { (&p.f.display, 46.0) };
+    let time_r = D2D_RECT_F { left: l, top: meta_r.top - h, right: rr, bottom: meta_r.top };
+    p.text(&time, font, time_r, c_main, Align::Left);
+    let line = if b.label.is_empty() { date } else { format!("{} · {}", b.label, date) };
+    p.text(&line, if big { &p.f.headline } else { &p.f.callout }, meta_r, c_meta, Align::Left);
+}
+
+/// The local time (no seconds) and long date, in the UI language's format.
+pub fn clock_text() -> (String, String) {
+    use windows::Win32::Globalization::{GetDateFormatEx, GetTimeFormatEx, DATE_LONGDATE, TIME_NOSECONDS};
+    let loc = HSTRING::from(crate::i18n::locale());
+    let mut t = [0u16; 64];
+    let mut d = [0u16; 96];
+    unsafe {
+        let n = GetTimeFormatEx(&loc, TIME_NOSECONDS, None, None, Some(&mut t));
+        let m = GetDateFormatEx(&loc, DATE_LONGDATE, None, None, Some(&mut d), None);
+        let z = |b: &[u16], n: i32| String::from_utf16_lossy(&b[..(n.max(1) as usize - 1).min(b.len())]);
+        (z(&t, n), z(&d, m))
+    }
+}
+
+/// Milliseconds until the next minute starts (clock redraw).
+pub fn ms_to_next_minute() -> u32 {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    (60_000 - (now.as_millis() % 60_000) as u32) + 30
 }

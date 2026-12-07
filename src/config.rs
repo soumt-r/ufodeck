@@ -12,6 +12,8 @@ pub enum Kind {
     Button,
     Toggle,
     Knob,
+    /// A widget: the time and date. No actions.
+    Clock,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -311,7 +313,13 @@ pub struct Button {
     /// Knob: the avatar parameter it turns.
     pub param: String,
     pub step: f32,
+    /// Size in grid cells (bento tiles): `slot` is the top-left cell.
+    pub w: usize,
+    pub h: usize,
 }
+
+/// Tile sizes the settings window offers.
+pub const SIZES: [(usize, usize); 7] = [(1, 1), (2, 1), (3, 1), (4, 1), (1, 2), (2, 2), (4, 2)];
 
 impl Button {
     pub fn new(slot: usize, kind: Kind) -> Button {
@@ -334,6 +342,8 @@ impl Button {
             input: String::new(),
             param: String::new(),
             step: 2.0,
+            w: 1,
+            h: 1,
         }
     }
 
@@ -394,6 +404,137 @@ impl Page {
     pub fn at_mut(&mut self, slot: usize) -> Option<&mut Button> {
         self.buttons.iter_mut().find(|b| b.slot == slot)
     }
+
+    /// Which button's tile covers each cell of a `cols` x `rows` grid (by its
+    /// slot). Buttons claim cells in slot order; a tile that would land on
+    /// cells already taken is cut to what is free in its first row/column,
+    /// and one whose own cell is taken is hidden (kept in the file).
+    pub fn cover(&self, cols: usize, rows: usize) -> Vec<Option<usize>> {
+        let mut m = vec![None; cols * rows];
+        let mut bs: Vec<&Button> = self.buttons.iter().filter(|b| b.slot < cols * rows).collect();
+        bs.sort_by_key(|b| b.slot);
+        for b in bs {
+            if m[b.slot].is_some() {
+                continue;
+            }
+            let (w, h) = fit_span(&m, cols, rows, b.slot, b.w, b.h);
+            for y in 0..h {
+                for x in 0..w {
+                    m[b.slot + y * cols + x] = Some(b.slot);
+                }
+            }
+        }
+        m
+    }
+
+    /// The span a button gets on this grid (cut at the edges and at other
+    /// tiles), or None when it is hidden.
+    pub fn span(&self, cols: usize, rows: usize, slot: usize) -> Option<(usize, usize)> {
+        let m = self.cover(cols, rows);
+        if m.get(slot).copied().flatten() != Some(slot) {
+            return None;
+        }
+        let (c0, r0) = (slot % cols, slot / cols);
+        let w = (c0..cols).take_while(|&x| m[r0 * cols + x] == Some(slot)).count();
+        let h = (r0..rows).take_while(|&y| m[y * cols + c0] == Some(slot)).count();
+        Some((w, h))
+    }
+
+    /// Put the button at `slot` at cell `to` with size `w` x `h`, moving the
+    /// tiles it lands on to the first free cells where they fit at their size.
+    /// False (and no change) when there is no room.
+    pub fn place(&mut self, cols: usize, rows: usize, slot: usize, to: usize, w: usize, h: usize) -> bool {
+        let n = cols * rows;
+        if to >= n || self.at(slot).is_none() {
+            return false;
+        }
+        let (c0, r0) = (to % cols, to / cols);
+        if c0 + w > cols || r0 + h > rows || w == 0 || h == 0 {
+            return false;
+        }
+        let mut page = self.clone();
+        // Plain swap of two single cells keeps the old drag-to-swap feel.
+        let other = page.at(to).filter(|o| o.slot != slot).map(|o| (o.slot, o.w, o.h));
+        let me = page.at(slot).map(|b| (b.w, b.h)).unwrap();
+        if let Some((os, 1, 1)) = other {
+            if me == (1, 1) && (w, h) == (1, 1) {
+                for b in &mut page.buttons {
+                    if b.slot == slot {
+                        b.slot = to;
+                    } else if b.slot == os {
+                        b.slot = slot;
+                    }
+                }
+                *self = page;
+                return true;
+            }
+        }
+        let mut m = vec![None; n];
+        let mut mine = Vec::new();
+        let i = page.buttons.iter().position(|b| b.slot == slot).unwrap();
+        let mut b = page.buttons.remove(i);
+        b.slot = to;
+        b.w = w;
+        b.h = h;
+        for y in 0..h {
+            for x in 0..w {
+                m[to + y * cols + x] = Some(to);
+            }
+        }
+        // Everything else keeps its place if it can; the rest moves.
+        let mut rest: Vec<Button> = std::mem::take(&mut page.buttons);
+        rest.sort_by_key(|b| b.slot);
+        let mut moved = Vec::new();
+        for mut o in rest {
+            if o.slot >= n {
+                mine.push(o); // off-grid buttons stay as they are
+                continue;
+            }
+            let (ow, oh) = (o.w.min(cols - o.slot % cols), o.h.min(rows - o.slot / cols));
+            if free(&m, cols, o.slot, ow, oh) {
+                claim(&mut m, cols, o.slot, ow, oh);
+                mine.push(o);
+            } else {
+                o.w = ow;
+                o.h = oh;
+                moved.push(o);
+            }
+        }
+        for mut o in moved {
+            // Never shrinks another tile: no room at its size = no change.
+            let spot = (0..n).find(|&c| c % cols + o.w <= cols && c / cols + o.h <= rows && free(&m, cols, c, o.w, o.h));
+            let Some(c) = spot else { return false };
+            o.slot = c;
+            claim(&mut m, cols, c, o.w, o.h);
+            mine.push(o);
+        }
+        mine.push(b);
+        mine.sort_by_key(|b| b.slot);
+        page.buttons = mine;
+        *self = page;
+        true
+    }
+}
+
+fn free(m: &[Option<usize>], cols: usize, at: usize, w: usize, h: usize) -> bool {
+    (0..h).all(|y| (0..w).all(|x| m.get(at + y * cols + x).is_some_and(|c| c.is_none())))
+}
+
+fn claim(m: &mut [Option<usize>], cols: usize, at: usize, w: usize, h: usize) {
+    for y in 0..h {
+        for x in 0..w {
+            m[at + y * cols + x] = Some(at);
+        }
+    }
+}
+
+/// The largest span up to `w` x `h` at `slot` over free cells: first along
+/// the row, then as many full rows of that width as are free.
+fn fit_span(m: &[Option<usize>], cols: usize, rows: usize, slot: usize, w: usize, h: usize) -> (usize, usize) {
+    let (c0, r0) = (slot % cols, slot / cols);
+    let w = (c0..(c0 + w.max(1)).min(cols)).take_while(|&x| m[r0 * cols + x].is_none()).count().max(1);
+    let h = (r0..(r0 + h.max(1)).min(rows)).take_while(|&y| (c0..c0 + w).all(|x| m[y * cols + x].is_none())).count().max(1);
+    (w, h)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -567,71 +708,79 @@ impl Config {
         s
     }
 
-    /// The starter deck, for VRChat: mic, chatbox, Discord, volume, avatar
-    /// and music folders.
+    /// The starter deck, for everyday VRChat: a big mic tile, game and PC
+    /// volume, Discord; a music page; a page of chatbox messages.
     pub fn default_layout() -> Config {
-        let mut main = Page { name: tr("config.main").to_string(), buttons: Vec::new() };
-        let avatar_name = tr("config.avatar").to_string();
-        let media_name = tr("config.music").to_string();
-
-        main.buttons.push(template(0, 0)); // VRChat mic
-        main.buttons.push(template(4, 1)); // Discord mic
-        main.buttons.push(template(8, 2)); // master volume
-        main.buttons.push(template(6, 3)); // Discord volume
-        main.buttons.push(template(1, 4)); // chatbox
-
-        let mut b = Button::new(5, Kind::Button);
-        b.label = avatar_name.clone();
-        b.note = tr("config.toggles_sliders").to_string();
-        b.icon = "E77B".into();
-        b.actions = vec![Action::Page(avatar_name.clone())];
-        main.buttons.push(b);
-
-        let mut b = Button::new(6, Kind::Button);
-        b.label = media_name.clone();
-        b.note = tr("config.play_next_track").to_string();
-        b.icon = "E8D6".into();
-        b.actions = vec![Action::Page(media_name.clone())];
-        main.buttons.push(b);
-
-        main.buttons.push(template(5, 7)); // Discord deafen
-
-        let back = |slot: usize| {
-            let mut b = Button::new(slot, Kind::Button);
-            b.label = tr("config.back").to_string();
-            b.icon = "E72B".into();
-            b.actions = vec![Action::PageBack];
+        let sized = |mut b: Button, w: usize, h: usize| {
+            (b.w, b.h) = (w, h);
             b
         };
 
-        let mut avatar = Page { name: avatar_name, buttons: vec![template(2, 0), template(3, 1)] };
-        avatar.buttons.push(back(4));
+        // Main (4 x 3):  [ mic 2x2 ][ PC volume 2x1     ]
+        //                [         ][ VRChat volume 2x1 ]
+        //                [ D mic ][ D deafen ][ Discord volume 2x1 ]
+        let mut main = Page { name: tr("config.main").to_string(), buttons: Vec::new() };
+        main.buttons.push(sized(template(0, 0), 2, 2)); // VRChat mic
+        let mut pc = sized(template(8, 2), 2, 1);
+        pc.label = tr("config.master_volume").to_string();
+        main.buttons.push(pc);
+        main.buttons.push(sized(template(7, 6), 2, 1)); // VRChat volume
+        main.buttons.push(template(4, 8)); // Discord mic
+        main.buttons.push(template(5, 9)); // Discord deafen
+        main.buttons.push(sized(template(6, 10), 2, 1)); // Discord volume
 
-        let mut media = Page { name: media_name, buttons: Vec::new() };
-        let keys: [(&str, &str, &str); 4] = [
-            (tr("config.media_prev"), "E892", "MediaPrev"),
-            (tr("config.media_play"), "E768", "MediaPlayPause"),
-            (tr("config.media_next"), "E893", "MediaNext"),
-            (tr("config.media_mute"), "E74F", ""),
+        // Music:  [ play/pause 2x2 ][ prev ][ next ]
+        //         [                ][ mute 2x1     ]
+        //         [ PC volume 4x1                  ]
+        let mut media = Page { name: tr("config.music").to_string(), buttons: Vec::new() };
+        let keys: [(usize, (usize, usize), &str, &str, &str); 4] = [
+            (0, (2, 2), tr("config.media_play"), "E768", "MediaPlayPause"),
+            (2, (1, 1), tr("config.media_prev"), "E892", "MediaPrev"),
+            (3, (1, 1), tr("config.media_next"), "E893", "MediaNext"),
+            (6, (2, 1), tr("config.media_mute"), "E74F", ""),
         ];
-        for (i, (label, icon, key)) in keys.iter().enumerate() {
-            let mut b = Button::new(i, Kind::Button);
+        for (slot, (w, h), label, icon, key) in keys {
+            let mut b = sized(Button::new(slot, Kind::Button), w, h);
             b.label = label.to_string();
             b.icon = icon.to_string();
             b.actions = if key.is_empty() { vec![Action::Mute] } else { vec![Action::Key(key.to_string())] };
+            if slot == 0 {
+                b.style = Style::Accent;
+            }
             media.buttons.push(b);
         }
-        media.buttons.push(back(4));
+        let mut pc = sized(template(8, 8), 4, 1);
+        pc.label = tr("config.master_volume").to_string();
+        media.buttons.push(pc);
+
+        // Chat: six chatbox messages, 2 x 1 each.
+        let mut chat = Page { name: tr("config.page_chat").to_string(), buttons: Vec::new() };
+        let msgs = [
+            ("config.msg_hello_l", "config.msg_hello", "E8BD"),
+            ("config.msg_nomic_l", "config.msg_nomic", "EC54"),
+            ("config.msg_brb_l", "config.msg_brb", "E916"),
+            ("config.msg_back_l", "config.msg_back", "E72A"),
+            ("config.msg_thanks_l", "config.msg_thanks", "EB51"),
+            ("config.msg_night_l", "config.msg_night", "E708"),
+        ];
+        for (i, (label, text, icon)) in msgs.into_iter().enumerate() {
+            let mut b = sized(Button::new(i * 2, Kind::Button), 2, 1);
+            b.label = tr(label).to_string();
+            b.note = tr(text).to_string();
+            b.icon = icon.into();
+            b.actions = vec![Action::VrcChat(tr(text).to_string())];
+            chat.buttons.push(b);
+        }
 
         Config {
             cols: 4,
-            rows: 2,
+            rows: 3,
             scale: 1.0,
             header: true,
             language: "auto".into(),
             osc: Osc::default(),
             obs: Obs { enabled: false, host: "127.0.0.1".into(), port: 4455, password: String::new() },
-            pages: vec![main, avatar, media],
+            pages: vec![main, media, chat],
         }
     }
 }
@@ -722,9 +871,16 @@ pub fn parse(src: &str) -> Result<Config, String> {
             let kind = match s(bt, "type").as_str() {
                 "toggle" => Kind::Toggle,
                 "knob" => Kind::Knob,
+                "clock" => Kind::Clock,
                 _ => Kind::Button,
             };
             let mut b = Button::new(slot - 1, kind);
+            // size = "2x1": columns x rows.
+            let size = s(bt, "size");
+            if let Some((a, z)) = size.trim().split_once(['x', 'X', '*']) {
+                b.w = a.trim().parse::<usize>().unwrap_or(1).clamp(1, MAX_COLS);
+                b.h = z.trim().parse::<usize>().unwrap_or(1).clamp(1, MAX_ROWS);
+            }
             b.label = s(bt, "label");
             b.note = s(bt, "note");
             b.note_on = s(bt, "note_on");
@@ -843,8 +999,12 @@ pub fn to_toml(c: &Config) -> String {
                 Kind::Button => "button",
                 Kind::Toggle => "toggle",
                 Kind::Knob => "knob",
+                Kind::Clock => "clock",
             };
             let _ = writeln!(o, "type = \"{kind}\"");
+            if (b.w, b.h) != (1, 1) {
+                let _ = writeln!(o, "size = \"{}x{}\"", b.w, b.h);
+            }
             for (k, v) in [("label", &b.label), ("note", &b.note), ("icon", &b.icon), ("image", &b.image)] {
                 if !v.is_empty() {
                     let _ = writeln!(o, "{k} = {}", q(v));
@@ -908,6 +1068,65 @@ mod tests {
         toml::from_str::<toml::Table>(&s).expect("standard TOML");
         let back = parse(&s).unwrap();
         assert_eq!(c, back);
+    }
+
+    fn grid(p: &Page, cols: usize, rows: usize) -> String {
+        p.cover(cols, rows)
+            .chunks(cols)
+            .map(|r| r.iter().map(|c| c.map_or(".".to_string(), |s| s.to_string())).collect::<Vec<_>>().join(""))
+            .collect::<Vec<_>>()
+            .join("/")
+    }
+
+    #[test]
+    fn bento_cover_and_place() {
+        let mut p = Page { name: "t".into(), buttons: (0..8).map(|i| Button::new(i, Kind::Button)).collect() };
+        assert_eq!(grid(&p, 4, 2), "0123/4567");
+        // Growing 0 to 2x2 would move 1, 4, 5, but no cell is free.
+        assert!(!p.place(4, 2, 0, 0, 2, 2));
+        p.buttons.retain(|b| b.slot != 7 && b.slot != 6 && b.slot != 3);
+        assert_eq!(grid(&p, 4, 2), "012./45..");
+        assert!(p.place(4, 2, 0, 0, 2, 2));
+        assert_eq!(grid(&p, 4, 2), "0023/0067");
+        assert_eq!(p.span(4, 2, 0), Some((2, 2)));
+        // Moving it right pushes the small tiles left.
+        assert!(p.place(4, 2, 0, 2, 2, 2));
+        assert_eq!(grid(&p, 4, 2), "0122/4522");
+        // Two singles still just swap.
+        assert!(p.place(4, 2, 0, 4, 1, 1));
+        assert_eq!(grid(&p, 4, 2), "0122/4522");
+        // Overlapping spans in a hand-edited file: the later one is cut.
+        let mut q = Page { name: "q".into(), buttons: vec![Button::new(0, Kind::Button), Button::new(1, Kind::Button)] };
+        q.buttons[0].w = 3;
+        q.buttons[1].h = 2;
+        assert_eq!(grid(&q, 4, 2), "000./....");
+        assert_eq!(q.span(4, 2, 1), None);
+        // A wide tile in the way is moved whole, never shrunk.
+        let mut w = Page { name: "w".into(), buttons: vec![Button::new(0, Kind::Button), Button::new(1, Kind::Knob), Button::new(6, Kind::Button)] };
+        w.buttons[1].w = 2;
+        assert_eq!(grid(&w, 4, 2), "011./..6.");
+        assert!(w.place(4, 2, 0, 0, 2, 1));
+        assert_eq!(grid(&w, 4, 2), "0022/..6.");
+        // ...and when it has no room at its size, the resize is refused.
+        w.buttons.push(Button::new(4, Kind::Button));
+        w.buttons.push(Button::new(7, Kind::Button));
+        let before = w.clone();
+        assert!(!w.place(4, 2, 0, 0, 3, 1));
+        assert_eq!(w, before);
+        // Cut at the grid edge.
+        let mut e = Page { name: "e".into(), buttons: vec![Button::new(3, Kind::Clock)] };
+        e.buttons[0].w = 2;
+        assert_eq!(e.span(4, 2, 3), Some((1, 1)));
+    }
+
+    #[test]
+    fn starter_deck_tiles_fit() {
+        let c = Config::default_layout();
+        for p in &c.pages {
+            for b in &p.buttons {
+                assert_eq!(p.span(c.cols, c.rows, b.slot), Some((b.w, b.h)), "{} / {}", p.name, b.label);
+            }
+        }
     }
 
     #[test]
