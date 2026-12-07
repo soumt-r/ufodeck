@@ -1,0 +1,6 @@
+/target
+UfoDeck.toml
+*.tmp
+build.log
+test.log
+test.err
