@@ -63,6 +63,7 @@ msg_night_l = "잘 자요"
 msg_night = "잘 자요, 다음에 봐요!"
 
 [deck]
+not_from_ufoverlay = "UFO Deck은 UFOverlay 애드온이에요.\n보통은 UFOverlay 설정 → 애드온에서 켜 두면 UFOverlay가 알아서 실행해요. UFOverlay가 켜져 있지 않으면 덱은 어디에도 보이지 않아요.\n\n그래도 직접 실행할까요?"
 config_error = "설정 파일 오류"
 osc_receive_port_is_in_use = "OSC 받는 포트를 다른 앱이 쓰는 중"
 muted = "음소거"

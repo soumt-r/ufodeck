@@ -2360,6 +2360,8 @@ pub fn run() {
             hInstance: inst.into(),
             lpszClassName: class,
             hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+            // The mascot icon embedded by build.rs (resource id 1).
+            hIcon: LoadIconW(Some(inst.into()), PCWSTR(1 as _)).unwrap_or_default(),
             hbrBackground: CreateSolidBrush(colorref(gfx::BG)),
             ..Default::default()
         };

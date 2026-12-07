@@ -64,6 +64,7 @@ msg_night_l = "Good night"
 msg_night = "Good night, see you!"
 
 [deck]
+not_from_ufoverlay = "UFO Deck is a UFOverlay add-on.\nUsually you switch it on in UFOverlay's Settings → Add-ons and UFOverlay starts it for you. Without UFOverlay running, the deck doesn't show up anywhere.\n\nRun it anyway?"
 config_error = "Config error"
 osc_receive_port_is_in_use = "OSC receive port is in use"
 muted = "Muted"

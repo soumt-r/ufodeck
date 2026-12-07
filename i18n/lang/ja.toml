@@ -63,6 +63,7 @@ msg_night_l = "おやすみ"
 msg_night = "おやすみなさい、またね！"
 
 [deck]
+not_from_ufoverlay = "UFO Deck は UFOverlay のアドオンです。\n通常は UFOverlay の設定 → アドオンでオンにしておくと、UFOverlay が自動で起動します。UFOverlay が起動していないと、デッキはどこにも表示されません。\n\nそれでも起動しますか？"
 config_error = "設定ファイルのエラー"
 osc_receive_port_is_in_use = "OSC の受信ポートが他のアプリで使用中"
 muted = "ミュート"

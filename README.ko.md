@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/ufodeck.png" width="128" alt="UFO Deck 마스코트: 작은 버튼 덱에 빔을 쏘는 UFOverlay 외계인">
+</p>
+
 <h1 align="center">UFO Deck</h1>
 <p align="center">VR 안에서 손으로 누르는 작은 버튼 덱이에요. <a href="https://github.com/soumt-r/UFOverlay">UFOverlay</a> 애드온으로 동작해요.<br>
 헤드셋을 벗지 않고 마이크, 볼륨, Discord를 다룰 수 있어요.</p>
@@ -30,7 +34,7 @@
 
 ## 가볍게 유지하기
 
-UFOverlay처럼 게임하는 동안 자원을 최대한 적게 쓰는 게 목표예요. 작은 exe 하나(약 580 KB)에,
+UFOverlay처럼 게임하는 동안 자원을 최대한 적게 쓰는 게 목표예요. 작은 exe 하나(약 610 KB)에,
 Direct2D로 직접 그리고 브라우저나 UI 프레임워크는 쓰지 않아요.
 
 제 컴퓨터에서 잰 값이에요(RTX 4060 노트북, release 빌드, VRChat 실행 중). 환경마다 다를 수 있어요.
@@ -56,6 +60,8 @@ Direct2D로 직접 그리고 브라우저나 UI 프레임워크는 쓰지 않아
 4. VRChat: 액션 메뉴 → 옵션 → OSC → **켜기**.
 5. Discord 버튼을 쓰려면 Discord에 단축키 두 개를 추가해요 (사용자 설정 → 단축키):
    **마이크 음소거 전환** → `Ctrl+Shift+F9`, **헤드셋 음소거 전환** → `Ctrl+Shift+F10`.
+
+`UfoDeck.exe`를 더블클릭처럼 직접 실행하면, UFOverlay가 켜는 애드온이라 정말 실행할지 먼저 물어봐요.
 
 처음 켤 때 Windows 방화벽 창이 한 번 뜰 수 있어요. 연결은 이 PC 안에서만 하니까 **취소**해도 괜찮아요.
 

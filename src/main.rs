@@ -64,5 +64,43 @@ fn main() {
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
         return;
     }
+    // Started by hand (double-click)? It's an add-on: ask first, in the system language.
+    let test_mode = has("--onscreen") || has("--mouse-only");
+    if !test_mode && !started_by_ufoverlay() && !confirm_manual_start() {
+        return;
+    }
     deck::run(has("--onscreen"), has("--mouse-only"));
+}
+
+/// Whether our parent process is UFOverlay (which starts enabled add-ons).
+fn started_by_ufoverlay() -> bool {
+    use windows::Win32::System::Diagnostics::ToolHelp::*;
+    use windows::Win32::System::Threading::GetCurrentProcessId;
+    unsafe {
+        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return false };
+        let mut procs = Vec::new();
+        let mut e = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        if Process32FirstW(snap, &mut e).is_ok() {
+            loop {
+                let n = e.szExeFile.iter().position(|&c| c == 0).unwrap_or(e.szExeFile.len());
+                procs.push((e.th32ProcessID, e.th32ParentProcessID, String::from_utf16_lossy(&e.szExeFile[..n]).to_lowercase()));
+                if Process32NextW(snap, &mut e).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = windows::Win32::Foundation::CloseHandle(snap);
+        let me = GetCurrentProcessId();
+        let parent = procs.iter().find(|p| p.0 == me).map(|p| p.1);
+        parent.and_then(|pp| procs.iter().find(|p| p.0 == pp)).is_some_and(|p| p.2.starts_with("ufoverlay"))
+    }
+}
+
+/// "This is an add-on, run it anyway?" in the Windows display language.
+fn confirm_manual_start() -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    i18n::set("system");
+    let text = HSTRING::from(tr("deck.not_from_ufoverlay"));
+    let r = unsafe { MessageBoxW(None, &text, w!("UFO Deck"), MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2 | MB_SETFOREGROUND) };
+    r == IDYES
 }

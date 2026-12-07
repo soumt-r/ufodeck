@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/ufodeck.png" width="128" alt="UFO Deck mascot: the UFOverlay alien beaming down onto a little button deck">
+</p>
+
 <h1 align="center">UFO Deck</h1>
 <p align="center">A small button deck you press with your hands in VR, as a <a href="https://github.com/soumt-r/UFOverlay">UFOverlay</a> add-on.<br>
 Mic, volume and Discord without taking the headset off.</p>
@@ -30,7 +34,7 @@ Mic, volume and Discord without taking the headset off.</p>
 
 ## Keeping it light
 
-Like UFOverlay, it tries to use as little as possible while you play: one small exe (about 580 KB), native
+Like UFOverlay, it tries to use as little as possible while you play: one small exe (about 610 KB), native
 Direct2D drawing, no browser or UI framework.
 
 Numbers from my machine (RTX 4060 Laptop, release build, VRChat running). Yours will differ:
@@ -56,6 +60,9 @@ Requirements: Windows 10 or 11, SteamVR, [UFOverlay](https://github.com/soumt-r/
 4. In VRChat: Action Menu → Options → OSC → **Enabled**.
 5. For the Discord buttons, add two keybinds in Discord (User Settings → Keybinds):
    **Toggle Mute** → `Ctrl+Shift+F9`, **Toggle Deafen** → `Ctrl+Shift+F10`.
+
+If you start `UfoDeck.exe` yourself instead (say, by double-clicking it), it asks first whether to run it,
+since it's meant to be started by UFOverlay.
 
 Windows Firewall may ask once when the deck first starts. Everything stays on your PC, so **Cancel** is fine.
 
@@ -170,6 +177,8 @@ src/audio.rs     master / per-app volume
 src/osc.rs       OSC send / receive     src/oscq.rs     OSCQuery over Windows mDNS
 src/obs.rs       OBS WebSocket          src/i18n.rs     language packs
 src/tinytoml.rs  small TOML reader (from UFOverlay)
+build.rs         embeds assets/ufodeck.ico as the exe icon
+tools/make_icon.py  draws the mascot (assets/ufodeck.png, .ico)
 ```
 </details>
 
